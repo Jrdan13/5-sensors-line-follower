@@ -1,0 +1,93 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usetheme{Madrid}\usecolortheme{seahorse}
+\usepackage[utf8]{inputenc}\usepackage[T1]{fontenc}\usepackage[french]{babel}
+\usepackage{lmodern,graphicx,booktabs,tikz,hyperref}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{navy}{RGB}{20,42,74}\definecolor{teal}{RGB}{0,126,138}
+\setbeamercolor{structure}{fg=teal}\setbeamercolor{frametitle}{fg=white,bg=navy}
+\setbeamertemplate{navigation symbols}{}
+\title{Conception et réalisation d'un robot suiveur de ligne à cinq capteurs}
+\subtitle{Commande différentielle, régulation adaptative et choix de branche}
+\author{Fiyinfoluwa Ajepe \and Jordan Tcheutchoua Fogang}
+\institute{Projet de robotique embarquée}\date{Décembre 2026}
+\newcommand{\media}[2]{\IfFileExists{../media/#1}{\includegraphics[width=.9\linewidth,height=.55\textheight,keepaspectratio]{../media/#1}}{\begin{center}\fbox{\parbox[c][.32\textheight][c]{.85\linewidth}{\centering #2\\Fichier attendu : \texttt{\detokenize{media/#1}}}}\end{center}}}
+\begin{document}
+\begin{frame}[plain]\titlepage\end{frame}
+\begin{frame}{Plan}\tableofcontents\end{frame}
+\section{Contexte et objectifs}
+\begin{frame}{Problématique}
+Réaliser un robot différentiel capable de suivre une ligne noire sur fond clair grâce à cinq capteurs infrarouges.
+\begin{block}{Objectifs}
+\begin{itemize}\item Estimer le décalage latéral de la ligne.\item Corriger les vitesses des deux roues.\item Adapter la commande aux lignes droites, courbes et virages serrés.\item Comparer deux politiques aux bifurcations : priorité gauche et priorité droite.\end{itemize}\end{block}
+\end{frame}
+\begin{frame}{Le parcours}
+Le circuit combine lignes droites, courbes en S, virages, croisements et boucle. Ces géométries rendent la détection et le choix de branche plus difficiles.
+\media{track_photo.jpg}{Photo générale du circuit}
+\end{frame}
+\section{Architecture matérielle}
+\begin{frame}{Architecture du robot}
+\begin{columns}[T]\column{.55\textwidth}
+\begin{itemize}\item Arduino Uno : acquisition et calcul de commande.\item L298N : interface de puissance.\item Deux moteurs DC : déplacement différentiel.\item Cinq capteurs IR alignés à l'avant.\end{itemize}
+\begin{alertblock}{Compatibilité à vérifier}
+Les sketches archivés utilisent \texttt{analogRead()} et des seuils analogiques. Des modules avec uniquement D0, GND et VCC sont numériques et nécessitent \texttt{digitalRead()}.
+\end{alertblock}
+\column{.42\textwidth}\media{robot_photo.jpg}{Photo du robot assemblé}\end{columns}
+\end{frame}
+\begin{frame}{Disposition et brochage}
+\begin{center}
+\begin{tikzpicture}[x=1.25cm,y=.8cm]
+\foreach \x/\n/\p in {0/S1/A4,1/S2/A3,2/S3/A2,3/S4/A1,4/S5/A0}{\draw[rounded corners,thick,draw=teal,fill=teal!10](\x,0)rectangle+(.8,.7);\node at(\x+.4,.48){\n};\node at(\x+.4,.18){\scriptsize\p};}
+\end{tikzpicture}
+\end{center}
+\begin{tabular}{ll}\toprule Signal & Broches Arduino\\\midrule Moteur gauche ENA, IN1, IN2 & 5, 7, 8\\Moteur droit ENB, IN3, IN4 & 6, 9, 10\\Capteurs S1 à S5 & A4, A3, A2, A1, A0\\\bottomrule\end{tabular}
+\media{sensor_array.jpg}{Photo de la rangée de capteurs}
+\end{frame}
+\begin{frame}{Principe des capteurs IR}
+La LED infrarouge éclaire le sol ; le récepteur mesure la réflexion. Dans la configuration numérique annoncée : noir = HIGH (1), blanc = LOW (0). Les programmes archivés ci-joints utilisent toutefois une lecture analogique 0--1023, seuil noir 570 et seuil blanc 500. Il ne faut pas confondre les deux interfaces.
+\end{frame}
+\section{Traitement et commande}
+\begin{frame}{Estimation de la position}
+Chaque capteur possède une position $p_i\in\{-24,-12,0,12,24\}$ mm. Les lectures analogiques sont normalisées en poids $w_i$ :
+\[
+\hat{x}=\frac{\sum_{i=1}^{5}w_ip_i}{\sum_{i=1}^{5}w_i}.
+\]
+Une erreur négative indique une ligne à gauche ; une erreur positive indique une ligne à droite.
+\end{frame}
+\begin{frame}{Commande adaptative}
+Le contrôleur calcule une correction de type PID :
+\[
+u(t)=K_Pe(t)+K_I\int e(t)\,dt+K_D\frac{de(t)}{dt}.
+\]
+Les consignes différentielles sont $v_L=v_{\rm ref}+u$ et $v_R=v_{\rm ref}-u$. Les gains et la vitesse cible changent selon l'amplitude de l'erreur : droite, courbe ou virage serré.
+\end{frame}
+\begin{frame}{Réglages programmés}
+\begin{tabular}{lll}\toprule Paramètre & Valeur & Fonction\\\midrule Vitesse droite / courbe / serré & 90 / 50 / 25 & PWM cible\\Vitesse maximale & 150 & Saturation\\$K_P$ & 4.5 / 8.0 / 7.0 & Droite / courbe / serré\\$K_D$ & 1.4 / 1.8 / 2.2 & Droite / courbe / serré\\$K_I$ & 0 & Intégrale inactive\\Correction maximale & 95 & Limitation\\Filtre dérivée & 0.75 & Filtrage\\Lissage & 0.30 & Commande progressive\\\bottomrule\end{tabular}
+\end{frame}
+\section{Choix de branche}
+\begin{frame}{Pourquoi une priorité ?}
+À un croisement, deux branches peuvent être visibles en même temps. Le centroïde calculé sur tous les capteurs peut se retrouver entre les branches et ne représenter aucune trajectoire réelle. La règle de priorité sélectionne un groupe de capteurs avant le calcul de position.
+\begin{center}\begin{tikzpicture}[scale=.85]\draw[line width=7pt](0,0)--(0,1.4);\draw[line width=7pt](0,1.4)--(-1.3,2.5);\draw[line width=7pt](0,1.4)--(1.3,2.5);\draw[blue,very thick,-{Latex}](0,1.4)--(-1,2.25);\draw[red,very thick,-{Latex}](0,1.4)--(1,2.25);\node[blue]at(-1.7,2.7){Gauche};\node[red]at(1.7,2.7){Droite};\end{tikzpicture}\end{center}
+\end{frame}
+\begin{frame}{Priorité gauche et priorité droite}
+\begin{columns}[T]\column{.48\textwidth}\begin{block}{Priorité gauche}Recherche du groupe noir le plus à gauche. Si un autre groupe est séparé par un capteur blanc, il est exclu de l'estimation.\end{block}\column{.48\textwidth}\begin{block}{Priorité droite}Même principe en sélectionnant le groupe noir le plus à droite.\end{block}\end{columns}
+\begin{alertblock}{Limite}Cette logique est une heuristique locale. Elle dépend du motif instantané des capteurs et peut être ambiguë si la zone noire est continue ou très large.\end{alertblock}
+\end{frame}
+\section{Démonstration et bilan}
+\begin{frame}{Robot et rangée de capteurs}
+\begin{columns}[T]\column{.5\textwidth}\media{robot_photo.jpg}{Photo du robot}\column{.5\textwidth}\media{sensor_array.jpg}{Photo des capteurs}\end{columns}
+\end{frame}
+\begin{frame}{Démonstration vidéo}
+\media{demo.mp4}{Vidéo de démonstration à ajouter au dossier media}
+La vidéo est consultable séparément ; le lecteur n'est pas intégré au PDF standard.
+\end{frame}
+\begin{frame}{Validation et améliorations}
+Comparer les deux stratégies dans les mêmes conditions et relever le taux de parcours terminé, les pertes de ligne, les erreurs de branche et le temps de parcours. Les améliorations possibles sont une détection d'intersection avec mémoire d'état, une calibration des moteurs et une version dédiée aux sorties numériques D0.
+\end{frame}
+\begin{frame}{Conclusion}
+Le prototype réunit perception infrarouge, estimation de position, commande adaptative et entraînement différentiel. Les deux versions permettent d'étudier l'effet d'une priorité gauche ou droite aux bifurcations détectables.\\[8mm]\centering\Large\bfseries Merci pour votre attention
+\end{frame}
+\begin{frame}{Dépôt du projet}
+\begin{itemize}\item \texttt{firmware/line\_follower\_left\_priority.ino}\item \texttt{firmware/line\_follower\_right\_priority.ino}\item \texttt{docs/presentation.tex}\item \texttt{media/} pour les logos, photos et vidéo.\end{itemize}
+\url{https://github.com/Jrdan13/5-sensors-line-follower}
+\end{frame}
+\end{document}
